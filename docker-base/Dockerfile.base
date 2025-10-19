@@ -1,0 +1,190 @@
+# ==============================================================================
+# BASE ODOO DOCKER IMAGE - Alpine Linux
+# ==============================================================================
+# Purpose: Reusable base image for all Odoo projects
+# This image contains:
+#   - Alpine Linux (minimal, secure base)
+#   - Python (version specified via build arg)
+#   - All system dependencies required by Odoo
+#   - Common Python packages (psycopg2, Pillow, etc.)
+# ==============================================================================
+
+# ARG allows us to pass the Python version at build time
+# Example: docker build --build-arg PYTHON_VERSION=3.12 -t odoo-base:py3.12 .
+ARG PYTHON_VERSION=3.12
+
+# Use Alpine-based Python image for minimal size (typically ~50MB vs 900MB for Debian)
+FROM python:${PYTHON_VERSION}-alpine AS base
+
+# Labels provide metadata about the image (useful for image management)
+LABEL maintainer="your-email@example.com"
+LABEL description="Alpine-based Odoo base image with Python ${PYTHON_VERSION}"
+LABEL version="1.0"
+
+# Set environment variables to optimize Python behavior in containers
+ENV PYTHONUNBUFFERED=1 \
+    # Prevents Python from writing .pyc files (not needed in containers)
+    PYTHONDONTWRITEBYTECODE=1 \
+    # Ensures pip doesn't cache packages (reduces image size)
+    PIP_NO_CACHE_DIR=1 \
+    # Disables pip version check (speeds up pip operations)
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# ==============================================================================
+# STAGE 1: Install system dependencies
+# ==============================================================================
+# Alpine uses 'apk' package manager instead of 'apt' (Debian/Ubuntu)
+# We install both runtime AND build dependencies here
+# Build dependencies (.build-deps) will be removed later to reduce image size
+RUN apk add --no-cache --virtual .build-deps \
+        # Compiler and build tools (needed for compiling Python packages)
+        gcc \
+        g++ \
+        make \
+        musl-dev \
+        # PostgreSQL client libraries and headers (required by psycopg2)
+        postgresql-dev \
+        # Image processing libraries (required by Pillow for Odoo)
+        jpeg-dev \
+        zlib-dev \
+        freetype-dev \
+        lcms2-dev \
+        openjpeg-dev \
+        tiff-dev \
+        tk-dev \
+        tcl-dev \
+        # XML/XSLT processing (required for Odoo reports)
+        libxml2-dev \
+        libxslt-dev \
+        # SSL/TLS support
+        openssl-dev \
+        # Font configuration (for PDF generation)
+        fontconfig-dev \
+        # LDAP support (if using LDAP authentication)
+        openldap-dev \
+        # SASL authentication
+        cyrus-sasl-dev \
+    # Install runtime dependencies (these stay in the final image)
+    && apk add --no-cache \
+        # PostgreSQL client runtime
+        postgresql-libs \
+        # Image processing runtime libraries
+        jpeg \
+        freetype \
+        lcms2 \
+        openjpeg \
+        tiff \
+        # PDF generation dependencies
+        poppler-utils \
+        # Fonts for PDF reports (sans-serif for international characters)
+        ttf-dejavu \
+        # Node.js and npm (required for Odoo's asset management)
+        nodejs \
+        npm \
+        # Git (for cloning Odoo and addons from repositories)
+        git \
+        # Bash (some Odoo scripts require bash instead of sh)
+        bash \
+        # XML/XSLT runtime
+        libxml2 \
+        libxslt \
+        # LDAP runtime
+        libldap
+
+# ==============================================================================
+# STAGE 2: Install Python dependencies
+# ==============================================================================
+# Upgrade pip, setuptools, and wheel for better package installation
+RUN pip install --upgrade pip setuptools wheel
+
+# Install Odoo's core Python dependencies
+# These are the most common packages required by Odoo core
+RUN pip install --no-cache-dir \
+    # PostgreSQL adapter for Python (database connectivity)
+    psycopg2-binary \
+    # Image processing library (product images, user avatars)
+    Pillow \
+    # HTTP library (for API calls, webhooks)
+    requests \
+    # HTML parsing (web scraping, email parsing)
+    beautifulsoup4 \
+    lxml \
+    # Date/time utilities
+    python-dateutil \
+    pytz \
+    # Spreadsheet support (import/export Excel files)
+    xlrd \
+    xlwt \
+    openpyxl \
+    # PDF generation and manipulation
+    reportlab \
+    pypdf2 \
+    # QR code generation (for invoices, shipping labels)
+    qrcode \
+    # Number to words conversion (check printing)
+    num2words \
+    # Barcode generation
+    python-barcode \
+    # Cryptography and security
+    passlib \
+    cryptography \
+    # Web framework (Odoo's HTTP layer)
+    werkzeug \
+    # Template engine (for email templates, reports)
+    jinja2 \
+    # Form validation
+    wtforms \
+    # Internationalization
+    babel \
+    # Phone number parsing
+    phonenumbers \
+    # vCard parsing (contact imports)
+    vobject \
+    # WebSocket support (for chat and notifications)
+    gevent \
+    greenlet \
+    # LDAP authentication support
+    python-ldap \
+    # Markdown rendering
+    markdown \
+    # Configuration file parsing
+    configparser
+
+# Install rtlcss for Right-to-Left language support (Arabic, Hebrew, etc.)
+# This is a Node.js package, installed globally
+RUN npm install -g rtlcss
+
+# ==============================================================================
+# STAGE 3: Clean up build dependencies
+# ==============================================================================
+# Remove build tools to reduce final image size by ~200-300MB
+# Runtime dependencies remain because they were installed with separate apk add
+RUN apk del .build-deps
+
+# ==============================================================================
+# STAGE 4: Create Odoo user and directories
+# ==============================================================================
+# Security best practice: Never run containers as root
+# Create a dedicated 'odoo' user with UID 101 (standard for Odoo)
+RUN addgroup -S odoo && adduser -S -G odoo -u 101 odoo
+
+# Create directories for Odoo with proper ownership
+RUN mkdir -p /opt/odoo /etc/odoo /var/lib/odoo /var/log/odoo && \
+    chown -R odoo:odoo /opt/odoo /etc/odoo /var/lib/odoo /var/log/odoo
+
+# Set working directory
+WORKDIR /opt/odoo
+
+# Switch to odoo user for subsequent commands
+USER odoo
+
+# ==============================================================================
+# METADATA AND DEFAULTS
+# ==============================================================================
+# Expose default Odoo ports
+# 8069: Main HTTP port
+# 8072: Longpolling port (for chat and notifications)
+EXPOSE 8069 8072
+
+# Default command (will be overridden by docker-compose or project Dockerfile)
+CMD ["/bin/bash"]

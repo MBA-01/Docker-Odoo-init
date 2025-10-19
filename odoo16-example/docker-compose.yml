@@ -1,0 +1,253 @@
+# ==============================================================================
+# DOCKER COMPOSE CONFIGURATION FOR ODOO 16 PROJECT
+# ==============================================================================
+# This file defines all services needed for Odoo development:
+#   1. PostgreSQL database
+#   2. Redis (optional caching layer)
+#   3. Mailhog (email testing tool)
+#   4. Odoo application
+#
+# All configuration values are loaded from the .env file
+# ==============================================================================
+
+version: '3.8'
+
+# Shared networks allow containers to communicate with each other
+networks:
+  # Internal network for service-to-service communication
+  odoo-network:
+    driver: bridge
+
+# Named volumes for persistent data storage
+volumes:
+  # PostgreSQL data (survives container restarts/rebuilds)
+  postgres-data:
+    driver: local
+
+  # Odoo filestore (uploaded files, attachments, images)
+  odoo-filestore:
+    driver: local
+
+services:
+  # ============================================================================
+  # SERVICE 1: PostgreSQL Database
+  # ============================================================================
+  # The database backend for Odoo
+  # Uses Alpine-based image for minimal size (~80MB vs ~350MB for Debian)
+  db:
+    # Use versioned PostgreSQL image (version from .env file)
+    image: postgres:${POSTGRES_VERSION}-alpine
+
+    # Container name includes project name to avoid conflicts
+    container_name: ${PROJECT_NAME}-db
+
+    # Environment variables configure PostgreSQL
+    environment:
+      # Database name to create on first startup
+      POSTGRES_DB: ${POSTGRES_DB}
+
+      # PostgreSQL superuser name
+      POSTGRES_USER: ${POSTGRES_USER}
+
+      # PostgreSQL superuser password (loaded from .env)
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+      # Performance tuning: avoid timezone checks on each query
+      PGTZ: UTC
+
+      # Use UTF-8 encoding for international character support
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --lc-collate=C --lc-ctype=C"
+
+    # Mount PostgreSQL data to named volume for persistence
+    volumes:
+      # Named volume (data survives container deletion)
+      - postgres-data:/var/lib/postgresql/data
+
+      # Optional: Mount custom PostgreSQL config
+      # - ./config/postgresql.conf:/etc/postgresql/postgresql.conf
+
+    # Network configuration
+    networks:
+      - odoo-network
+
+    # Port mapping: host:container
+    # Allows connecting to PostgreSQL from host machine
+    ports:
+      - "${HOST_PORT_DB}:5432"
+
+    # Health check: ensures database is ready before starting Odoo
+    # Prevents Odoo from starting before database is fully initialized
+    healthcheck:
+      # pg_isready checks if PostgreSQL accepts connections
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s          # Check every 10 seconds
+      timeout: 5s            # Each check times out after 5 seconds
+      retries: 5             # Try 5 times before marking unhealthy
+      start_period: 10s      # Wait 10s before first check (startup grace period)
+
+    # Restart policy: always restart unless explicitly stopped
+    restart: unless-stopped
+
+  # ============================================================================
+  # SERVICE 2: Redis (Optional Caching Layer)
+  # ============================================================================
+  # Redis provides fast in-memory caching for:
+  #   - Session storage
+  #   - Odoo cache (improves performance)
+  #   - Rate limiting
+  redis:
+    # Alpine-based Redis image (minimal size)
+    image: redis:7-alpine
+
+    container_name: ${PROJECT_NAME}-redis
+
+    # Command line options for Redis
+    command: >
+      redis-server
+      --maxmemory 256mb                 # Limit Redis memory usage
+      --maxmemory-policy allkeys-lru    # Evict least recently used keys when full
+      --appendonly yes                  # Enable persistence (AOF)
+      --save 60 1000                    # Save snapshot every 60s if 1000+ keys changed
+
+    networks:
+      - odoo-network
+
+    # Optional: expose Redis port to host
+    # ports:
+    #   - "6379:6379"
+
+    # Health check for Redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+    restart: unless-stopped
+
+    # Only start if enabled in .env
+    profiles:
+      - ${ENABLE_REDIS:-false}
+
+  # ============================================================================
+  # SERVICE 3: Mailhog (Email Testing Tool)
+  # ============================================================================
+  # Mailhog captures all outgoing emails for testing
+  # Provides web UI to view sent emails (no emails actually sent externally)
+  mailhog:
+    # Mailhog official image (not Alpine-based, but already small)
+    image: mailhog/mailhog:latest
+
+    container_name: ${PROJECT_NAME}-mailhog
+
+    networks:
+      - odoo-network
+
+    ports:
+      # SMTP port (Odoo sends emails here)
+      - "${HOST_PORT_MAILHOG_SMTP}:1025"
+
+      # Web UI port (view captured emails in browser)
+      - "${HOST_PORT_MAILHOG_WEB}:8025"
+
+    restart: unless-stopped
+
+    # Only start if enabled in .env
+    profiles:
+      - ${ENABLE_MAILHOG:-false}
+
+  # ============================================================================
+  # SERVICE 4: Odoo Application
+  # ============================================================================
+  # The main Odoo container (built from project Dockerfile)
+  odoo:
+    # Build configuration
+    build:
+      # Build context is current directory
+      context: .
+
+      # Use project's Dockerfile (which extends base image)
+      dockerfile: Dockerfile
+
+      # Build arguments passed to Dockerfile
+      args:
+        PYTHON_VERSION: ${PYTHON_VERSION}
+        ODOO_VERSION: ${ODOO_VERSION}
+
+    container_name: ${PROJECT_NAME}-odoo
+
+    # Dependencies: wait for healthy services before starting
+    depends_on:
+      db:
+        # Wait for database health check to pass
+        condition: service_healthy
+
+      # Uncomment if using Redis
+      # redis:
+      #   condition: service_healthy
+
+    # Environment variables available inside container
+    environment:
+      # Database connection settings
+      HOST: db                          # PostgreSQL host (service name)
+      PORT: 5432                        # PostgreSQL port
+      USER: ${POSTGRES_USER}            # Database username
+      PASSWORD: ${POSTGRES_PASSWORD}    # Database password
+
+      # Optional: Redis connection
+      # ODOO_REDIS_HOST: redis
+      # ODOO_REDIS_PORT: 6379
+
+    # Volume mounts for live development
+    volumes:
+      # Project-specific addons (your custom modules)
+      # Changes here reflect immediately in Odoo (with dev mode enabled)
+      - ./addons:/mnt/extra-addons
+
+      # Shared addons across all projects
+      # Place common modules here to reuse across projects
+      - ../common-addons:/mnt/common-addons
+
+      # Odoo configuration file
+      # Contains all runtime settings (ports, database, addons path, etc.)
+      - ./config/odoo.conf:/etc/odoo/odoo.conf
+
+      # Odoo filestore (uploaded files, attachments)
+      # Using named volume for persistence
+      - odoo-filestore:/var/lib/odoo
+
+      # Optional: Mount logs directory for easy access
+      - ./logs:/var/log/odoo
+
+    # Port mappings: host:container
+    ports:
+      # Main Odoo HTTP port
+      - "${HOST_PORT_ODOO}:8069"
+
+      # Longpolling port (WebSocket for real-time features)
+      - "${HOST_PORT_LONGPOLLING}:8072"
+
+    networks:
+      - odoo-network
+
+    # Override the default CMD from Dockerfile
+    # Starts Odoo server with configuration file
+    command: >
+      /opt/odoo/odoo-server/odoo-bin
+      --config=/etc/odoo/odoo.conf
+      --dev=${DEV_MODE}
+      --log-level=${LOG_LEVEL}
+
+    # Health check for Odoo
+    healthcheck:
+      # Check if Odoo HTTP server responds
+      test: ["CMD-SHELL", "curl -f http://localhost:8069/web/database/selector || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s    # Odoo takes longer to start (cloning repo, installing dependencies)
+
+    restart: unless-stopped
+
+    # Security: Run as non-root user
+    user: odoo

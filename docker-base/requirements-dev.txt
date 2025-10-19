@@ -1,0 +1,131 @@
+# ==============================================================================
+# DEVELOPMENT TOOLS FOR ODOO PROJECTS
+# ==============================================================================
+# These packages are OPTIONAL and only needed during development.
+# They are not required to run Odoo in production.
+#
+# To include these in your project, uncomment the installation line
+# in your project's Dockerfile.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# CODE FORMATTING
+# ------------------------------------------------------------------------------
+# Black: Opinionated code formatter (ensures consistent style across team)
+# Usage: black /mnt/extra-addons
+black==24.1.1
+
+# isort: Sorts and organizes import statements alphabetically
+# Usage: isort /mnt/extra-addons
+isort==5.13.2
+
+# ------------------------------------------------------------------------------
+# LINTING (Code Quality Checkers)
+# ------------------------------------------------------------------------------
+# Flake8: Checks code against PEP 8 style guide and finds common errors
+# Usage: flake8 /mnt/extra-addons --max-line-length=100
+flake8==7.0.0
+
+# Pylint: Advanced static code analyzer (finds bugs, code smells)
+# Usage: pylint /mnt/extra-addons
+pylint==3.0.3
+
+# Pylint plugin specifically for Odoo development
+# Checks Odoo-specific patterns and best practices
+pylint-odoo==9.0.0
+
+# mypy: Static type checker for Python (catches type-related bugs)
+# Usage: mypy /mnt/extra-addons
+mypy==1.8.0
+
+# ------------------------------------------------------------------------------
+# TESTING FRAMEWORKS
+# ------------------------------------------------------------------------------
+# pytest: Modern testing framework (more powerful than unittest)
+# Usage: pytest /mnt/extra-addons
+pytest==8.0.0
+
+# pytest-cov: Code coverage plugin for pytest (shows which code is tested)
+# Usage: pytest --cov=/mnt/extra-addons --cov-report=html
+pytest-cov==4.1.0
+
+# pytest-mock: Mocking plugin for pytest (creates fake objects for testing)
+pytest-mock==3.12.0
+
+# Coverage.py: Measures code coverage during tests
+coverage==7.4.1
+
+# ------------------------------------------------------------------------------
+# DEBUGGING TOOLS
+# ------------------------------------------------------------------------------
+# ipython: Enhanced interactive Python shell (better than default python shell)
+# Usage: docker compose exec odoo ipython
+ipython==8.20.0
+
+# ipdb: IPython-based debugger (set breakpoints with import ipdb; ipdb.set_trace())
+ipdb==0.13.13
+
+# pdbpp: Enhanced Python debugger with syntax highlighting
+pdbpp==0.10.3
+
+# ------------------------------------------------------------------------------
+# PRE-COMMIT HOOKS
+# ------------------------------------------------------------------------------
+# pre-commit: Framework for managing git pre-commit hooks
+# Automatically runs linting/formatting before each commit
+# Usage: pre-commit install (in your git repository)
+pre-commit==3.6.0
+
+# ------------------------------------------------------------------------------
+# DOCUMENTATION TOOLS
+# ------------------------------------------------------------------------------
+# Sphinx: Documentation generator (creates HTML docs from docstrings)
+sphinx==7.2.6
+
+# sphinx-rtd-theme: "Read the Docs" theme for Sphinx (clean, professional look)
+sphinx-rtd-theme==2.0.0
+
+# ------------------------------------------------------------------------------
+# PERFORMANCE PROFILING
+# ------------------------------------------------------------------------------
+# py-spy: Sampling profiler (finds performance bottlenecks)
+# Usage: py-spy top --pid <odoo-process-id>
+py-spy==0.3.14
+
+# memory-profiler: Monitors memory usage line-by-line
+memory_profiler==0.61.0
+
+# ------------------------------------------------------------------------------
+# SECURITY SCANNING
+# ------------------------------------------------------------------------------
+# bandit: Finds common security issues in Python code
+# Usage: bandit -r /mnt/extra-addons
+bandit==1.7.6
+
+# safety: Checks for known security vulnerabilities in dependencies
+# Usage: safety check
+safety==3.0.1
+
+# ------------------------------------------------------------------------------
+# ODOO-SPECIFIC DEVELOPMENT TOOLS
+# ------------------------------------------------------------------------------
+# OCA's maintainer quality tools (code quality checks for Odoo modules)
+# Includes manifest validation, documentation checks, etc.
+# Usage: oca-mqt /mnt/extra-addons
+click-odoo==1.6.0
+click-odoo-contrib==1.16.1
+
+# ------------------------------------------------------------------------------
+# ADDITIONAL UTILITIES
+# ------------------------------------------------------------------------------
+# watchdog: File system monitoring (auto-restart on code changes)
+watchdog==4.0.0
+
+# python-dotenv: Load environment variables from .env files
+python-dotenv==1.0.1
+
+# faker: Generate fake data for testing
+faker==22.6.0
+
+# freezegun: Mock datetime in tests (freeze time for consistent testing)
+freezegun==1.4.0

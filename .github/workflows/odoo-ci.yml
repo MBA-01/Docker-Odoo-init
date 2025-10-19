@@ -1,0 +1,423 @@
+# ==============================================================================
+# GITHUB ACTIONS CI/CD WORKFLOW FOR ODOO PROJECTS
+# ==============================================================================
+# This workflow runs on every push and pull request to:
+#   1. Lint code (Black, Flake8, isort, Pylint)
+#   2. Run Odoo unit tests
+#   3. Build Docker images
+#   4. Optional: Deploy to staging/production
+# ==============================================================================
+
+name: Odoo CI/CD
+
+# Trigger workflow on push to main/develop branches and all pull requests
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+      - develop
+
+  # Allow manual trigger from GitHub Actions UI
+  workflow_dispatch:
+
+# Environment variables shared across all jobs
+env:
+  PYTHON_VERSION: "3.12"
+  ODOO_VERSION: "17.0"
+  POSTGRES_VERSION: "16"
+
+# Cancel in-progress runs when new commit is pushed
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ============================================================================
+  # JOB 1: CODE QUALITY & LINTING
+  # ============================================================================
+  # Runs code formatters and linters to ensure code quality
+  lint:
+    name: Code Quality & Linting
+    runs-on: ubuntu-latest
+
+    steps:
+      # Checkout repository code
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Fetch full history for better diffs
+          fetch-depth: 0
+
+      # Set up Python environment
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          # Cache pip packages for faster builds
+          cache: 'pip'
+
+      # Install linting and formatting tools
+      - name: Install linting tools
+        run: |
+          pip install --upgrade pip
+          pip install black==24.1.1 \
+                      flake8==7.0.0 \
+                      isort==5.13.2 \
+                      pylint==3.0.3 \
+                      pylint-odoo==9.0.0 \
+                      mypy==1.8.0
+
+      # Check code formatting with Black
+      - name: Check code formatting (Black)
+        run: |
+          echo "Checking Python code formatting with Black..."
+          # Check both example projects
+          black --check --diff odoo16-example/addons/ || true
+          black --check --diff odoo17-example/addons/ || true
+          black --check --diff common-addons/ || true
+        continue-on-error: true
+
+      # Check import sorting with isort
+      - name: Check import sorting (isort)
+        run: |
+          echo "Checking import order with isort..."
+          isort --check-only --diff odoo16-example/addons/ || true
+          isort --check-only --diff odoo17-example/addons/ || true
+          isort --check-only --diff common-addons/ || true
+        continue-on-error: true
+
+      # Run Flake8 linter
+      - name: Lint with Flake8
+        run: |
+          echo "Linting code with Flake8..."
+          # Ignore E501 (line too long) and W503 (line break before binary operator)
+          flake8 odoo16-example/addons/ \
+            --max-line-length=100 \
+            --ignore=E501,W503 \
+            --exclude=__pycache__,.git,__init__.py || true
+          flake8 odoo17-example/addons/ \
+            --max-line-length=100 \
+            --ignore=E501,W503 \
+            --exclude=__pycache__,.git,__init__.py || true
+          flake8 common-addons/ \
+            --max-line-length=100 \
+            --ignore=E501,W503 \
+            --exclude=__pycache__,.git,__init__.py || true
+        continue-on-error: true
+
+      # Run Pylint (more thorough static analysis)
+      - name: Lint with Pylint
+        run: |
+          echo "Running Pylint static analysis..."
+          # Pylint with Odoo-specific checks
+          pylint --load-plugins=pylint_odoo \
+            --rcfile=/dev/null \
+            --disable=all \
+            --enable=manifest-required-author,manifest-deprecated-key \
+            odoo16-example/addons/ || true
+          pylint --load-plugins=pylint_odoo \
+            --rcfile=/dev/null \
+            --disable=all \
+            --enable=manifest-required-author,manifest-deprecated-key \
+            odoo17-example/addons/ || true
+        continue-on-error: true
+
+      # Type checking with mypy (optional, strict typing)
+      - name: Type checking (mypy)
+        run: |
+          echo "Running mypy type checker..."
+          mypy odoo16-example/addons/ --ignore-missing-imports || true
+          mypy odoo17-example/addons/ --ignore-missing-imports || true
+        continue-on-error: true
+
+  # ============================================================================
+  # JOB 2: ODOO UNIT TESTS (Odoo 16)
+  # ============================================================================
+  # Runs Odoo automated tests in isolated Docker environment
+  test-odoo16:
+    name: Test Odoo 16 Modules
+    runs-on: ubuntu-latest
+    needs: lint  # Run after linting passes
+
+    # Service containers (PostgreSQL database for testing)
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: test_odoo16
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo_test_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Build base Docker image
+      - name: Build base image (Python 3.10)
+        run: |
+          cd docker-base
+          docker build -t odoo-base:py3.10 \
+            --build-arg PYTHON_VERSION=3.10 \
+            -f Dockerfile.base .
+
+      # Build Odoo 16 project image
+      - name: Build Odoo 16 image
+        run: |
+          cd odoo16-example
+          docker build -t odoo16-test \
+            --build-arg PYTHON_VERSION=3.10 \
+            --build-arg ODOO_VERSION=16.0 \
+            -f Dockerfile .
+
+      # Run Odoo tests
+      - name: Run Odoo 16 tests
+        run: |
+          docker run --rm \
+            --network host \
+            -e HOST=localhost \
+            -e USER=odoo \
+            -e PASSWORD=odoo_test_password \
+            odoo16-test \
+            /opt/odoo/odoo-server/odoo-bin \
+              -d test_odoo16 \
+              --db_host=localhost \
+              --db_user=odoo \
+              --db_password=odoo_test_password \
+              --init=base \
+              --test-enable \
+              --stop-after-init \
+              --log-level=test
+        continue-on-error: true
+
+  # ============================================================================
+  # JOB 3: ODOO UNIT TESTS (Odoo 17)
+  # ============================================================================
+  test-odoo17:
+    name: Test Odoo 17 Modules
+    runs-on: ubuntu-latest
+    needs: lint
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: test_odoo17
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo_test_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build base image (Python 3.12)
+        run: |
+          cd docker-base
+          docker build -t odoo-base:py3.12 \
+            --build-arg PYTHON_VERSION=3.12 \
+            -f Dockerfile.base .
+
+      - name: Build Odoo 17 image
+        run: |
+          cd odoo17-example
+          docker build -t odoo17-test \
+            --build-arg PYTHON_VERSION=3.12 \
+            --build-arg ODOO_VERSION=17.0 \
+            -f Dockerfile .
+
+      - name: Run Odoo 17 tests
+        run: |
+          docker run --rm \
+            --network host \
+            -e HOST=localhost \
+            -e USER=odoo \
+            -e PASSWORD=odoo_test_password \
+            odoo17-test \
+            /opt/odoo/odoo-server/odoo-bin \
+              -d test_odoo17 \
+              --db_host=localhost \
+              --db_user=odoo \
+              --db_password=odoo_test_password \
+              --init=base \
+              --test-enable \
+              --stop-after-init \
+              --log-level=test
+        continue-on-error: true
+
+  # ============================================================================
+  # JOB 4: DOCKER IMAGE BUILD & PUSH (Optional)
+  # ============================================================================
+  # Builds and optionally pushes Docker images to registry
+  # Only runs on main branch
+  build:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+    needs: [test-odoo16, test-odoo17]
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Set up Docker Buildx for advanced builds
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Optional: Login to Docker Hub or GitHub Container Registry
+      # Uncomment and configure secrets in GitHub repository settings
+      # - name: Login to Docker Hub
+      #   uses: docker/login-action@v3
+      #   with:
+      #     username: ${{ secrets.DOCKER_USERNAME }}
+      #     password: ${{ secrets.DOCKER_PASSWORD }}
+
+      # - name: Login to GitHub Container Registry
+      #   uses: docker/login-action@v3
+      #   with:
+      #     registry: ghcr.io
+      #     username: ${{ github.actor }}
+      #     password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Build base images with caching
+      - name: Build base images
+        run: |
+          cd docker-base
+
+          # Build Python 3.10 base
+          docker buildx build \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --build-arg PYTHON_VERSION=3.10 \
+            -t odoo-base:py3.10 \
+            -f Dockerfile.base \
+            .
+
+          # Build Python 3.12 base
+          docker buildx build \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --build-arg PYTHON_VERSION=3.12 \
+            -t odoo-base:py3.12 \
+            -f Dockerfile.base \
+            .
+
+      # Build project images
+      - name: Build Odoo 16 image
+        run: |
+          cd odoo16-example
+          docker buildx build \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --build-arg PYTHON_VERSION=3.10 \
+            --build-arg ODOO_VERSION=16.0 \
+            -t odoo16-example:latest \
+            -f Dockerfile \
+            .
+
+      - name: Build Odoo 17 image
+        run: |
+          cd odoo17-example
+          docker buildx build \
+            --cache-from type=gha \
+            --cache-to type=gha,mode=max \
+            --build-arg PYTHON_VERSION=3.12 \
+            --build-arg ODOO_VERSION=17.0 \
+            -t odoo17-example:latest \
+            -f Dockerfile \
+            .
+
+      # Optional: Push images to registry
+      # Uncomment after setting up Docker Hub or GHCR login above
+      # - name: Push images
+      #   run: |
+      #     docker push odoo16-example:latest
+      #     docker push odoo17-example:latest
+
+  # ============================================================================
+  # JOB 5: SECURITY SCANNING (Optional)
+  # ============================================================================
+  # Scans Docker images for security vulnerabilities
+  security-scan:
+    name: Security Vulnerability Scan
+    runs-on: ubuntu-latest
+    needs: build
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # Build images for scanning
+      - name: Build images
+        run: |
+          cd docker-base
+          docker build -t odoo-base:py3.12 \
+            --build-arg PYTHON_VERSION=3.12 \
+            -f Dockerfile.base .
+
+          cd ../odoo17-example
+          docker build -t odoo17-scan \
+            --build-arg PYTHON_VERSION=3.12 \
+            --build-arg ODOO_VERSION=17.0 \
+            -f Dockerfile .
+
+      # Scan with Trivy (open-source vulnerability scanner)
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: 'odoo17-scan'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+
+      # Upload results to GitHub Security tab
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+# ==============================================================================
+# ADDITIONAL WORKFLOW FEATURES TO CONSIDER:
+# ==============================================================================
+#
+# 1. DEPLOYMENT:
+#    - Add deployment jobs for staging/production
+#    - Use environments with approval gates
+#    - Deploy to AWS ECS, Azure Container Instances, or Kubernetes
+#
+# 2. NOTIFICATIONS:
+#    - Send Slack/Discord/Email notifications on success/failure
+#    - Example: Use actions/slack-notify or custom webhooks
+#
+# 3. CACHING:
+#    - Cache Docker layers for faster builds
+#    - Cache pip packages
+#    - Use GitHub Actions cache for dependencies
+#
+# 4. MATRIX BUILDS:
+#    - Test against multiple Odoo versions simultaneously
+#    - Test against multiple PostgreSQL versions
+#
+# 5. RELEASE AUTOMATION:
+#    - Create releases automatically on version tags
+#    - Generate changelogs
+#    - Build and push versioned Docker images
+#
+# ==============================================================================
